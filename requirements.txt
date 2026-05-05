@@ -2,5 +2,3 @@ streamlit==1.41.1
 pandas==2.2.3
 pillow==11.0.0
 pytesseract==0.3.13
-opencv-python-headless==4.10.0.84
-numpy==2.1.3

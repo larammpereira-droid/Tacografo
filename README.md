@@ -1,46 +1,29 @@
 # Leitor de Prints de Tacógrafo - Streamlit
 
-App em Streamlit para ler vários prints da página de consulta do cronotacógrafo do Inmetro/RBMLQ e gerar CSV.
+Versão leve do app, sem OpenCV, para evitar demora excessiva no Streamlit Cloud.
 
-## O que ele extrai
+## Arquivos
 
-- `placa`
-- `doc_tacografo`
-- `data_emissao_tacografo`
-- `data_validade_tacografo`
-- `situacao_tacografo`
-- `observacao_tacografo`
-- `arquivo_origem`
-- `confianca_leitura`
+- `app.py`
+- `requirements.txt`
+- `packages.txt`
+- `README.md`
+- `.gitignore`
 
-Quando o print mostra **Nenhum resultado encontrado**, o app preenche:
+## Publicação no Streamlit Cloud
 
-- `situacao_tacografo = SEM REGISTRO`
+1. Substitua os arquivos antigos do repositório por estes arquivos.
+2. Faça commit no GitHub.
+3. No Streamlit Cloud, clique em **Manage app**.
+4. Clique em **Reboot app**.
 
-## Como rodar no computador
+## Como usar
 
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
+1. Carregue primeiro 3 a 5 prints para teste.
+2. Confira a tabela editável.
+3. Copie o CSV gerado.
+4. Se estiver tudo certo, envie lotes maiores.
 
-Também é necessário ter o Tesseract instalado no computador.
+## Observação importante
 
-## Como publicar no Streamlit Cloud
-
-1. Crie um repositório no GitHub.
-2. Envie estes arquivos:
-   - `app.py`
-   - `requirements.txt`
-   - `packages.txt`
-   - `README.md`
-3. Acesse o Streamlit Cloud.
-4. Clique em **New app**.
-5. Selecione seu repositório e o arquivo `app.py`.
-6. Clique em **Deploy**.
-
-O arquivo `packages.txt` instala o Tesseract no ambiente do Streamlit Cloud.
-
-## Observação
-
-OCR em print depende da nitidez da imagem. Por isso o app mostra uma tabela editável antes de gerar o CSV final.
+O OCR depende da qualidade do print. Por isso o app mostra o OCR bruto e permite correção manual antes de baixar ou copiar o CSV.

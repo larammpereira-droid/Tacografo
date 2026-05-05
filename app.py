@@ -1,15 +1,11 @@
 import re
-import io
 import unicodedata
-from datetime import datetime
 from typing import Dict, List, Tuple
 
-import cv2
-import numpy as np
 import pandas as pd
 import pytesseract
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageOps, ImageEnhance
 
 
 st.set_page_config(
@@ -17,7 +13,6 @@ st.set_page_config(
     page_icon="🚌",
     layout="wide",
 )
-
 
 COLUNAS = [
     "placa",
@@ -49,51 +44,67 @@ def normalizar_placa(placa: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", placa.upper())
 
 
-def preprocessar_imagem(img: Image.Image) -> np.ndarray:
+def preparar_imagem(img: Image.Image) -> Image.Image:
     """
-    Prepara print de celular para OCR.
-    Não corta a imagem automaticamente, pois os prints podem variar.
+    Versão leve, sem OpenCV, para evitar lentidão e erro de build no Streamlit Cloud.
     """
-    arr = np.array(img.convert("RGB"))
-    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    img = img.convert("L")
 
-    # Aumenta a imagem para melhorar OCR em prints pequenos
-    h, w = gray.shape[:2]
-    scale = 2 if max(h, w) < 1800 else 1
-    if scale > 1:
-        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    largura, altura = img.size
+    if largura < 1400:
+        fator = 1400 / largura
+        nova_altura = int(altura * fator)
+        img = img.resize((1400, nova_altura), Image.Resampling.LANCZOS)
 
-    # Reduz ruído e melhora contraste
-    gray = cv2.bilateralFilter(gray, 7, 50, 50)
-    gray = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]
-
-    return gray
+    img = ImageOps.autocontrast(img)
+    img = ImageEnhance.Contrast(img).enhance(1.8)
+    img = ImageEnhance.Sharpness(img).enhance(1.6)
+    return img
 
 
-def ocr_imagem(img: Image.Image) -> str:
-    processada = preprocessar_imagem(img)
+def recortar_area_util(img: Image.Image) -> Image.Image:
+    """
+    Remove parcialmente as barras pretas/superiores e foca no miolo da página.
+    Mantém campo Placa e tabela de resultado.
+    """
+    w, h = img.size
+    topo = int(h * 0.10)
+    baixo = int(h * 0.96)
+    esquerda = int(w * 0.02)
+    direita = int(w * 0.98)
+    return img.crop((esquerda, topo, direita, baixo))
 
-    # psm 6 costuma funcionar bem para tela com blocos de texto.
+
+def ocr_imagem(img: Image.Image, timeout_segundos: int = 18) -> str:
+    img = preparar_imagem(recortar_area_util(img))
     config = "--oem 3 --psm 6"
-    texto = pytesseract.image_to_string(processada, lang="por+eng", config=config)
-    return limpar_texto(texto)
+    try:
+        texto = pytesseract.image_to_string(
+            img,
+            lang="por+eng",
+            config=config,
+            timeout=timeout_segundos,
+        )
+        return limpar_texto(texto)
+    except RuntimeError as e:
+        return f"ERRO_OCR_TIMEOUT: {e}"
 
 
 def extrair_placa(texto: str, nome_arquivo: str = "") -> str:
     texto_u = texto.upper()
 
-    # Tenta localizar o texto logo depois de "Placa".
+    # Placa após o rótulo Placa
     m = re.search(r"PLACA\s*[:\-]?\s*([A-Z]{3}[0-9][A-Z0-9][0-9]{2})", texto_u)
     if m:
         return normalizar_placa(m.group(1))
 
-    # Busca padrão Mercosul/antigo em qualquer parte do OCR.
+    # Padrão geral de placa brasileira antiga ou Mercosul
     candidatos = re.findall(r"\b[A-Z]{3}[0-9][A-Z0-9][0-9]{2}\b", texto_u)
     candidatos = [c for c in candidatos if c not in {"INMETRO"}]
     if candidatos:
         return normalizar_placa(candidatos[0])
 
-    # Último recurso: tentar pelo nome do arquivo.
+    # Recurso pelo nome do arquivo, caso a usuária renomeie o print com a placa
     nome_u = nome_arquivo.upper()
     candidatos = re.findall(r"[A-Z]{3}[0-9][A-Z0-9][0-9]{2}", nome_u)
     if candidatos:
@@ -103,31 +114,25 @@ def extrair_placa(texto: str, nome_arquivo: str = "") -> str:
 
 
 def extrair_datas(texto: str) -> List[str]:
-    datas = re.findall(r"\b\d{2}/\d{2}/\d{4}\b", texto)
-    return datas
+    return re.findall(r"\b\d{2}/\d{2}/\d{4}\b", texto)
 
 
 def extrair_doc(texto: str, datas: List[str]) -> str:
-    """
-    Procura documento de certificado do cronotacógrafo.
-    Nos prints, às vezes o P fica cortado pelo scroll lateral; por isso aceitamos só números também.
-    """
     texto_u = texto.upper()
 
-    # Preferência: padrão com P.
+    # Documento com P
     docs = re.findall(r"\bP\s*0?\d{7,10}\b", texto_u)
     if docs:
         return re.sub(r"\s+", "", docs[0])
 
-    # Procura número antes da primeira data.
+    # Número longo próximo da primeira data
     if datas:
         idx = texto_u.find(datas[0])
-        antes = texto_u[max(0, idx - 40):idx]
+        antes = texto_u[max(0, idx - 60):idx]
         nums = re.findall(r"\d{8,10}", antes)
         if nums:
-            return "P" + nums[-1].lstrip(")") if not nums[-1].upper().startswith("P") else nums[-1]
+            return "P" + nums[-1]
 
-    # Procura número grande perto de situação/datas.
     nums = re.findall(r"\b\d{8,10}\b", texto_u)
     if nums:
         return "P" + nums[0]
@@ -137,27 +142,34 @@ def extrair_doc(texto: str, datas: List[str]) -> str:
 
 def extrair_situacao(texto: str) -> str:
     texto_n = sem_acentos(texto.upper())
+
     if "NENHUM RESULTADO ENCONTRADO" in texto_n:
         return "SEM REGISTRO"
+
+    # OCR às vezes erra "Nenhum", então aceitamos só "resultado encontrado" quando aparecer no bloco azul.
+    if "RESULTADO ENCONTRADO" in texto_n and "NENHUM" in texto_n:
+        return "SEM REGISTRO"
+
     if re.search(r"\bVENCID[OA]\b", texto_n):
         return "VENCIDO"
     if re.search(r"\bATIV[OA]\b", texto_n):
         return "ATIVO"
+
     return ""
 
 
-def calcular_confianca(registro: Dict[str, str], texto: str) -> str:
+def calcular_confianca(registro: Dict[str, str]) -> str:
     if registro["situacao_tacografo"] == "SEM REGISTRO":
         return "ALTA" if registro["placa"] else "MEDIA"
 
-    campos_principais = [
+    principais = [
         registro["placa"],
         registro["doc_tacografo"],
         registro["data_emissao_tacografo"],
         registro["data_validade_tacografo"],
         registro["situacao_tacografo"],
     ]
-    preenchidos = sum(1 for c in campos_principais if c)
+    preenchidos = sum(1 for c in principais if c)
 
     if preenchidos == 5:
         return "ALTA"
@@ -170,14 +182,17 @@ def analisar_print(img: Image.Image, nome_arquivo: str) -> Tuple[Dict[str, str],
     texto = ocr_imagem(img)
     datas = extrair_datas(texto)
     situacao = extrair_situacao(texto)
-
     placa = extrair_placa(texto, nome_arquivo)
+
     doc = ""
     emissao = ""
     validade = ""
     obs = ""
 
-    if situacao == "SEM REGISTRO":
+    if texto.startswith("ERRO_OCR_TIMEOUT"):
+        situacao = ""
+        obs = "OCR excedeu o tempo limite; revisar manualmente ou tentar print mais nítido."
+    elif situacao == "SEM REGISTRO":
         obs = "Nenhum resultado encontrado na consulta do cronotacógrafo."
     else:
         doc = extrair_doc(texto, datas)
@@ -185,12 +200,13 @@ def analisar_print(img: Image.Image, nome_arquivo: str) -> Tuple[Dict[str, str],
             emissao = datas[0]
         if len(datas) >= 2:
             validade = datas[1]
-        if not situacao:
-            obs = "Situação não identificada automaticamente; revisar."
-        elif situacao == "VENCIDO":
+
+        if situacao == "VENCIDO":
             obs = "Certificado de cronotacógrafo vencido."
         elif situacao == "ATIVO":
             obs = "Certificado de cronotacógrafo ativo."
+        else:
+            obs = "Situação não identificada automaticamente; revisar."
 
     registro = {
         "placa": placa,
@@ -202,32 +218,23 @@ def analisar_print(img: Image.Image, nome_arquivo: str) -> Tuple[Dict[str, str],
         "arquivo_origem": nome_arquivo,
         "confianca_leitura": "",
     }
-    registro["confianca_leitura"] = calcular_confianca(registro, texto)
+    registro["confianca_leitura"] = calcular_confianca(registro)
     return registro, texto
 
 
-def dataframe_para_csv_texto(df: pd.DataFrame) -> str:
+def csv_texto(df: pd.DataFrame) -> str:
     return df.to_csv(index=False, sep=";", encoding="utf-8")
 
 
 st.title("Leitor inteligente de prints de tacógrafo")
 st.write(
-    "Carregue vários prints da consulta do cronotacógrafo. "
-    "O app faz OCR, identifica placa, documento, datas, situação e gera um CSV separado por ponto e vírgula."
+    "Versão leve para Streamlit Cloud. Carregue vários prints, revise a tabela e copie o CSV."
 )
 
-with st.expander("Como usar", expanded=False):
-    st.markdown(
-        """
-1. Exporte este projeto para o GitHub.
-2. Abra pelo Streamlit.
-3. Carregue os prints em lote.
-4. Confira a tabela de revisão.
-5. Copie o CSV gerado e cole no ChatGPT ou baixe o arquivo.
-
-Para prints com a mensagem **Nenhum resultado encontrado**, o campo `situacao_tacografo` será preenchido como **SEM REGISTRO**.
-        """
-    )
+st.warning(
+    "Dica: para não travar, teste primeiro com 3 a 5 prints. Depois aumente o lote. "
+    "Cada imagem tem limite de tempo de OCR; se uma falhar, o app continua com as demais."
+)
 
 arquivos = st.file_uploader(
     "Carregar prints do cronotacógrafo",
@@ -236,23 +243,34 @@ arquivos = st.file_uploader(
 )
 
 if not arquivos:
-    st.info("Envie uma ou várias imagens para iniciar.")
+    st.info("Envie os prints para iniciar.")
     st.stop()
 
 registros = []
 textos_ocr = {}
+barra = st.progress(0)
+status = st.empty()
 
-with st.spinner("Lendo imagens e extraindo dados..."):
-    for arq in arquivos:
-        img = Image.open(arq)
-        registro, texto = analisar_print(img, arq.name)
-        registros.append(registro)
-        textos_ocr[arq.name] = texto
+for i, arq in enumerate(arquivos, start=1):
+    status.write(f"Lendo {i}/{len(arquivos)}: {arq.name}")
+    img = Image.open(arq)
+    registro, texto = analisar_print(img, arq.name)
+    registros.append(registro)
+    textos_ocr[arq.name] = texto
+    barra.progress(i / len(arquivos))
+
+status.success("Leitura concluída. Confira a tabela antes de copiar o CSV.")
 
 df = pd.DataFrame(registros, columns=COLUNAS)
 
+st.subheader("Resumo")
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Total", len(df))
+c2.metric("Ativos", int((df["situacao_tacografo"] == "ATIVO").sum()))
+c3.metric("Vencidos", int((df["situacao_tacografo"] == "VENCIDO").sum()))
+c4.metric("Sem registro", int((df["situacao_tacografo"] == "SEM REGISTRO").sum()))
+
 st.subheader("Tabela para revisão")
-st.caption("Você pode corrigir manualmente qualquer campo antes de copiar ou baixar o CSV.")
 df_editado = st.data_editor(
     df,
     use_container_width=True,
@@ -260,34 +278,19 @@ df_editado = st.data_editor(
     hide_index=True,
 )
 
-csv_texto = dataframe_para_csv_texto(df_editado)
+saida = csv_texto(df_editado)
 
-col1, col2, col3 = st.columns(3)
-with col1:
-    st.metric("Total de prints", len(df_editado))
-with col2:
-    st.metric("Ativos", int((df_editado["situacao_tacografo"] == "ATIVO").sum()))
-with col3:
-    st.metric(
-        "Vencidos ou sem registro",
-        int(df_editado["situacao_tacografo"].isin(["VENCIDO", "SEM REGISTRO"]).sum()),
-    )
-
-st.subheader("CSV para copiar e colar")
-st.text_area(
-    "Copie este texto e cole no ChatGPT",
-    value=csv_texto,
-    height=260,
-)
+st.subheader("CSV para copiar e colar aqui")
+st.text_area("CSV", value=saida, height=300)
 
 st.download_button(
     "Baixar CSV",
-    data=csv_texto.encode("utf-8-sig"),
+    data=saida.encode("utf-8-sig"),
     file_name="tacografos_extraidos.csv",
     mime="text/csv",
 )
 
-with st.expander("Ver OCR bruto por arquivo"):
+with st.expander("OCR bruto para conferência"):
     for nome, texto in textos_ocr.items():
         st.markdown(f"**{nome}**")
         st.code(texto)
