@@ -1,29 +1,32 @@
-# Leitor de Prints de Tacógrafo - Streamlit
+# Leitor de Prints de Tacógrafo - Versão Diagnóstico
 
-Versão leve do app, sem OpenCV, para evitar demora excessiva no Streamlit Cloud.
+Esta versão evita travamento no Streamlit Cloud porque:
 
-## Arquivos
+- não processa automaticamente ao carregar imagens;
+- só processa quando você clica em "Processar imagens";
+- limita a quantidade por lote;
+- mostra diagnóstico do Tesseract;
+- exibe erros na própria tabela;
+- tem modo alternativo por texto copiado.
 
-- `app.py`
-- `requirements.txt`
-- `packages.txt`
-- `README.md`
-- `.gitignore`
+## Instalação no GitHub/Streamlit
 
-## Publicação no Streamlit Cloud
+Substitua todos os arquivos antigos do repositório por estes:
 
-1. Substitua os arquivos antigos do repositório por estes arquivos.
-2. Faça commit no GitHub.
-3. No Streamlit Cloud, clique em **Manage app**.
-4. Clique em **Reboot app**.
+- app.py
+- requirements.txt
+- packages.txt
+- README.md
+- .gitignore
 
-## Como usar
+Depois, no Streamlit Cloud:
 
-1. Carregue primeiro 3 a 5 prints para teste.
-2. Confira a tabela editável.
-3. Copie o CSV gerado.
-4. Se estiver tudo certo, envie lotes maiores.
+1. Manage app
+2. Reboot app
+3. Se necessário, clique em "Clear cache"
 
-## Observação importante
+## Teste recomendado
 
-O OCR depende da qualidade do print. Por isso o app mostra o OCR bruto e permite correção manual antes de baixar ou copiar o CSV.
+Comece com 1 print. Depois 3. Depois 10.
+
+Se a tela informar que o Tesseract não está disponível, confirme se `packages.txt` foi enviado ao GitHub e se o app foi reiniciado.
